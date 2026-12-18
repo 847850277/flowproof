@@ -32,9 +32,9 @@ All 50 trials were reconciled against Sentry. The [per-trial CSV](docs/trials.cs
 contains measurements only. These synthetic tests make no production payment,
 checkout or deployment requests. The results describe one local batch.
 
-![A real Sentry trace showing an HTTP 200 with the wrong result at exactly 90,000 ms](docs/screenshots/04-after-full-trace.png)
+![Native Sentry Full Trace waterfall showing offsets -1, 0, 1 in tool input while only -1 and +1 executed](docs/screenshots/03-before-full-trace-ui.jpg)
 
-*Terminal view of Sentry CLI trace data. The middle receipt is the failure.*
+*Native Sentry Full Trace waterfall: `run_e2e_suite` received `offsets: [-1, 0, 1]` (right), yet only `-1` and `+1` executed (left) — `90000ms+0` vanished.*
 
 ## Architecture
 

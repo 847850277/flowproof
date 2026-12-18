@@ -91,37 +91,37 @@ The 100 model calls consumed **13,585 tokens**. The after batch used 505 more to
 
 ## Traces and Screenshots
 
-These are terminal captures of real Sentry data. The first image is the Sentry CLI's own span tree. The others use [a small formatter](https://github.com/847850277/flowproof/blob/main/scripts/evidence.py) to select fields from Sentry CLI JSON. You can inspect the evidence without access to my Sentry account.
+Below are native Sentry Web UI captures from the `flowproof` project, paired with two Sentry CLI views (the held-out 45-second span tree and the per-tool latency breakdown).
 
-**The release that got through.** Under the 45-second suite, look for the two `qa.case` names ending in `-1` and `+1`. The zero case is absent.
+**The release that got through (45-second held-out TTL).** Under the 45-second suite, look for the two `qa.case` names ending in `-1` and `+1`. The zero case is absent.
 
 ![Native Sentry CLI span tree for the held-out 45-second failure](https://raw.githubusercontent.com/847850277/flowproof/main/docs/screenshots/07-held-out-span-tree.png)
 
-**The plan survived the handoff.** On the 90-second baseline both the chat and the tool arguments still contain zero.
+**The plan survived the handoff.** In Sentry's Agent Activity timeline for the 90-second baseline (`038be8837ea6`), `gen_ai.chat` (`Qwen3-0.6B-Q8_0`, 84 input + 31 output = 115 tokens) plans the three required offsets `-1`, `0`, and `+1`.
 
-![Before AI spans with matching three-offset plan and MCP input](https://raw.githubusercontent.com/847850277/flowproof/main/docs/screenshots/02-before-ai-spans.png)
+![Sentry Agent Activity view showing the before gen_ai.chat span and token count](https://raw.githubusercontent.com/847850277/flowproof/main/docs/screenshots/02-before-ai-spans-ui.jpg)
 
-**The execution lost a case.** The blank middle row marks the absence of a receipt. There was no HTTP request at that instant.
+**The execution lost a case.** Open the Full Trace waterfall for the same trace (`038be8837ea6`). The right-hand `gen_ai.execute_tool` input clearly shows `offsets: [-1, 0, 1]`, yet the left-hand waterfall under `run_e2e_suite` ran only `price-v1-90000ms-1` and `price-v1-90000ms+1`. There was no HTTP request at `90000ms+0`.
 
-![Two observed cases and a missing expiry receipt in the before trace](https://raw.githubusercontent.com/847850277/flowproof/main/docs/screenshots/03-before-full-trace.png)
+![Sentry Full Trace waterfall showing offsets -1, 0, 1 in tool input but only two qa.case spans executed](https://raw.githubusercontent.com/847850277/flowproof/main/docs/screenshots/03-before-full-trace-ui.jpg)
 
-**The repaired adapter caught the checkout bug.** The third result completes the evidence and gives the gate a reason to hold.
+**The repaired adapter caught the checkout bug.** In the after trace (`985635d7ee76`, 21 spans, 1.41 s), `run_e2e_suite` executes all three offsets (`-1`, `+0`, `+1`), `verify_coverage` runs the 9 mutation-control checks across the healthy control and both mutants, and `record_qa_memory` persists the verified rule via `gen_ai.memory.client` (`upsert_memory`).
 
-![Three receipts and a failing expiry assertion with coverage and mutations verified](https://raw.githubusercontent.com/847850277/flowproof/main/docs/screenshots/04-after-full-trace.png)
+![Sentry Full Trace waterfall after the fix showing all three cases, mutation checks, and memory upsert](https://raw.githubusercontent.com/847850277/flowproof/main/docs/screenshots/04-after-full-trace-ui.jpg)
 
-**The whole batch.** Explore counted 145 tool calls and 340 case spans. There were 350 Rust invocations. Ten deliberate output faults each discarded one receipt.
+**The whole 50-trial batch in AI Agents Overview.** Sentry's native dashboard confirms all 100 `Qwen3-0.6B-Q8_0` LLM calls, 13,585 total tokens, and 145 MCP tool calls (`50 recall_qa_memory`, `50 run_e2e_suite`, `25 verify_coverage`, plus `20 record_qa_memory` under Other).
 
-![Sentry Explore operation counts for the 50 benchmark traces](https://raw.githubusercontent.com/847850277/flowproof/main/docs/screenshots/01-agents-overview.png)
+![Sentry AI Agents Overview dashboard for the 50 benchmark runs](https://raw.githubusercontent.com/847850277/flowproof/main/docs/screenshots/01-agents-overview-ui.png)
 
-**The latency breakdown.** The model median was 518.26 ms per call. Verification was the slowest MCP tool.
+**The latency breakdown.** Across the batch, the model median was 518.26 ms per call, and `verify_coverage` (342.96 ms median) was the slowest MCP tool because it runs real mutation checks against `postman-g`.
 
-![Sentry Explore token totals and individual tool duration medians](https://raw.githubusercontent.com/847850277/flowproof/main/docs/screenshots/05-models-and-tools.png)
+![Sentry CLI Explore token totals and individual tool duration medians](https://raw.githubusercontent.com/847850277/flowproof/main/docs/screenshots/05-models-and-tools.png)
 
 ## Bonus
 
-Could I tell whether a fresh agent process actually received a stored rule? I traced `search_memory` and `upsert_memory` as `gen_ai.memory.client` spans. In a separate demo the second run saved a verified regression rule. The third started a fresh MCP process. I matched its Sentry conversation to the two local runs and found the exact rule in the first model input.
+Could I tell whether a fresh agent process actually received a stored rule? I traced `search_memory` and `upsert_memory` as `gen_ai.memory.client` spans. In a separate demo the second run saved a verified regression rule. The third started a fresh MCP process. In Sentry's native **Conversations** view (`harbor-f8c520796152435198a6bbf12094af2e`), `search_memory` and `recall_qa_memory` surface the exact stored rule (`"At TTL the quote expires. Test offsets -1, 0, +1 ms and require every receipt."`) right inside the first model prompt, followed by all three passing receipts and `verdict: "GO"`.
 
-![Sentry conversation showing the recalled rule with the writer and reader trace prefixes](https://raw.githubusercontent.com/847850277/flowproof/main/docs/screenshots/06-conversations-memory.png)
+![Sentry Conversations transcript showing cross-process memory recall and final verdict](https://raw.githubusercontent.com/847850277/flowproof/main/docs/screenshots/06-conversations-memory-ui.png)
 
 That shows the rule reached the model. Measuring whether it helped would require another experiment. Every benchmark trial started with empty memory.
 
