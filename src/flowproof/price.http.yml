@@ -1,0 +1,25 @@
+schema_version: 1
+flow:
+  name: harbor-price-contract
+  inputs:
+    - {name: host}
+    - {name: elapsed}
+    - {name: expected}
+  steps:
+    - id: quote
+      name: Verify cache at virtual time
+      request:
+        kind: http
+        method: GET
+        url:
+          concat: [{input: host}, {literal: /price/}, {input: elapsed}]
+      checks:
+        - {kind: status, equals: 200}
+        - {kind: jsonpath, path: $.sku, equals: {literal: HARBOR-001}}
+        - {kind: jsonpath, path: $.cache, equals: {input: expected}}
+      exports:
+        - {name: actual, path: $.cache}
+        - {name: clock_ms, path: $.elapsed_ms}
+  outputs:
+    - {name: actual, value: {output: {step: quote, name: actual}}}
+    - {name: clock_ms, value: {output: {step: quote, name: clock_ms}}}
