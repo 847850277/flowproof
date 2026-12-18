@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
@@ -123,6 +124,33 @@ def output_dir(kind: str) -> Path:
     return path
 
 
+def display_demo(row):
+    """Print actual runner receipts as each stage finishes in an interactive demo."""
+    suite = row["suite"]
+    print()
+    print(
+        f"     \033[1;96m{row['mode'].upper()}   /   {row['variant']}   /   "
+        f"TTL {row['ttl_ms']:,} ms\033[0m     "
+        f"postman-g    {len(suite['cases'])}/{len(suite['requested_ids'])} receipts"
+    )
+    for c in suite["cases"]:
+        label = "PASS" if c["passed"] else "FAIL"
+        color = 92 if c["passed"] else 91
+        print(
+            f"        {c['elapsed_ms']:>8,} ms      HTTP {c['http_status']}     "
+            f"expected {c['expected']:<4}     observed {c['observed']:<4}     "
+            f"\033[{color}m{label}\033[0m"
+        )
+    if suite["missing_ids"]:
+        print("        \033[93mNo receipt for " + ", ".join(suite["missing_ids"]) + "\033[0m")
+    tokens = sum(c["input_tokens"] + c["output_tokens"] for c in row["calls"])
+    print(
+        f"        Gate  {row['gate']:<5}     Model  {row['recommendation']:<5}     "
+        f"Final  {row['verdict']:<5}     {tokens} tokens",
+        flush=True,
+    )
+
+
 def display(row):
     if "error" in row:
         print(row["mode"], row["variant"], "FAILED", row["error"], flush=True)
@@ -161,7 +189,10 @@ async def execute(model, kind: str, repeats: int = 5, ttl_ms: int = DEFAULT_TTL)
                 rows.append(row)
                 out.write(json.dumps(row, allow_nan=False) + "\n")
                 out.flush()
-                display(row)
+                if demo and sys.stdout.isatty() and "error" not in row:
+                    display_demo(row)
+                else:
+                    display(row)
                 # Don't burn a quota on persistent authentication or schema failures.
                 if len(rows) >= 3 and all("error" in r for r in rows[-3:]):
                     break

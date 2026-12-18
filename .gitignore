@@ -16,3 +16,4 @@ results/
 !.env.example
 !.env.production.example
 .pytest-flowproof/
+.models/

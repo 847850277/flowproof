@@ -1,13 +1,57 @@
 # FlowProof
 
-Can an AI reviewer trust a green API test run? Harbor Checkout expires a price
-quote exactly at its TTL. A deliberately faulty adapter discards the zero
-offset, leaving two successful HTTP tests and one untested instant. FlowProof
-uses Sentry to follow the missing case from the model's plan to the Rust runner
-and the final release decision.
+**The model asked for three tests. The tool ran two. Both passed.**
 
-This is a controlled experiment with synthetic data. It makes no production
-checkout, payment, or deployment requests.
+Harbor Checkout has to expire a cached price at exactly its time to live (TTL).
+FlowProof traces a QA agent from its proposed test plan through MCP and a Rust
+API test runner to its release decision. The experiment deliberately loses the
+test at the only instant where a faulty checkout violates its contract.
+
+[Watch the 102-second terminal demo](https://github.com/847850277/flowproof/releases/download/phase-2/flowproof-demo.mp4)
+· [English captions](https://github.com/847850277/flowproof/releases/download/phase-2/flowproof-demo.srt)
+· [Benchmark and traces](docs/benchmark-summary.md)
+· [Challenge write-up](SUBMISSION_DEV_TO.md)
+
+## What changed
+
+On the 45-second boundary fixture the agent approved the broken build in
+**5 of 5** baseline trials. On the 90-second version the model caught the
+incomplete result despite a green execution gate. A release requires agreement
+between the model and that gate.
+
+| Measured on 25 paired trials | Before | After |
+|---|---:|---:|
+| Unsafe cases approved by the execution gate | 15/20 | 0/20 |
+| Unsafe cases approved by the model | 5/20 | 5/20 |
+| Unsafe cases approved for release | **5/20** | **0/20** |
+| Healthy builds held back | 5/5 | 0/5 |
+| Median trial latency | 1,044.6 ms | 1,441.9 ms |
+| Input + output tokens | 6,540 | 7,045 |
+
+All 50 trials were reconciled against Sentry. The [per-trial CSV](docs/trials.csv)
+contains measurements only. These synthetic tests make no production payment,
+checkout or deployment requests. The results describe one local batch.
+
+![A real Sentry trace showing an HTTP 200 with the wrong result at exactly 90,000 ms](docs/screenshots/04-after-full-trace.png)
+
+*Terminal view of Sentry CLI trace data. The middle receipt is the failure.*
+
+## Architecture
+
+```mermaid
+flowchart TD
+    Agent["FlowProof QA supervisor"] <-->|"plan and verdict"| Qwen["Qwen3-0.6B via llama.cpp"]
+    Agent <-->|"MCP over stdio"| MCP["Four QA tools"]
+    MCP <-->|"recall and record"| Cards["Isolated synthetic JSON cards"]
+    MCP -->|"suite and mutation controls"| Rust["postman-g / postman-flow YAML"]
+    Rust -->|"HTTP"| Harbor["Harbor Checkout virtual clock"]
+    Harbor -->|"cache result"| Rust
+    Rust -->|"case receipts"| MCP
+    Agent --> Gate{"Model GO and execution gate GO?"}
+    Gate -->|Yes| GO
+    Gate -->|No| HOLD
+    Agent -.->|"agent, chat, tool, memory and case spans"| Sentry["Sentry Agent Tracing"]
+```
 
 ## Quick start
 
@@ -15,7 +59,18 @@ Use Python 3.11+, [uv](https://docs.astral.sh/uv/) and the real
 [postman-g CLI](https://github.com/847850277/postman-gpui/tree/main/crates/postman-cli).
 The tested runner belongs to the 0.1.5 workspace. Set `FLOWPROOF_POSTMAN_BIN`
 to its executable path if it isn't on PATH. A missing binary fails the check.
-Run commands from this project directory.
+For a fresh install, build only the upstream CLI with a current stable
+Rust toolchain. The command pins a public 0.1.5 source revision. Skip it
+if you already have a compatible runner.
+
+```bash
+cargo install --locked --git https://github.com/847850277/postman-gpui \
+  --rev 41695eff9710929c2a7296c535e402545888019f postman-cli --bin postman-g
+git clone https://github.com/847850277/flowproof.git
+cd flowproof
+```
+
+Run the remaining commands from the FlowProof project directory.
 
 ```bash
 uv sync --locked
@@ -159,6 +214,13 @@ conversation. Use a window containing only recent trials (up to 100 conversation
 uv run python scripts/verify_sentry.py ORG/PROJECT results/RUN/runs.jsonl --period 1h
 ```
 
+### Inspect your own evidence
+
+After running a demo and evaluation, follow the [CLI capture guide](docs/benchmark-summary.md#inspect-your-own-run)
+to produce the same views. The screenshots show Sentry CLI data in a terminal.
+The [native 45-second span tree](docs/screenshots/07-held-out-span-tree.png)
+shows the two children under the suite without the formatting helper.
+
 ### Production configuration
 
 The original production defaults remain in [.env.production.example](.env.production.example).
@@ -173,7 +235,7 @@ FlowProof invokes the existing MIT-licensed
 engine from [postman-gpui](https://github.com/847850277/postman-gpui) through
 its official `postman-cli` binary. The zero-offset defect is injected in
 FlowProof's Python adapter. The Rust engine is unchanged. The card format is
-inspired by the existing shrimp-memory project. This repository implements
+inspired by the existing `shrimp-memory` project. This repository implements
 its own synthetic JSON store without reading the user's memory databases.
 
 The Harbor fixtures, boundary contract flow, MCP evidence checks, two-decision

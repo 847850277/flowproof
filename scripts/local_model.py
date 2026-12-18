@@ -69,6 +69,9 @@ def main():
     parser.add_argument("action", choices=["health", "demo", "eval", "test"])
     parser.add_argument("args", nargs=argparse.REMAINDER)
     opts = parser.parse_args()
+    announce = opts.action == "demo" and sys.stdout.isatty()
+    if announce:
+        print(f"     Checking model and runtime hashes    /    {MODEL.stem}", flush=True)
     prepare(opts.fetch)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -123,6 +126,10 @@ def main():
                     time.sleep(0.2)
                 else:
                     raise SystemExit("llama-server did not become ready")
+            if announce:
+                print(
+                    "     llama.cpp ready    /    CPU inference    /    local process", flush=True
+                )
             env = {
                 **os.environ,
                 "FLOWPROOF_LLM_PROVIDER": "llamacpp",

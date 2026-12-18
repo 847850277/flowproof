@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -52,6 +53,41 @@ def compare(row, traces, convos, spans):
     }
 
 
+def span_counts(rows, fetch, filter_expr):
+    """Avoid duplicate or missing groups across tied Explore result pages."""
+    spans = {}
+    # Four operations per trial. Keep every request below the 100-row page.
+    for start in range(0, len(rows), 20):
+        ids = [row["trace_id"] for row in rows[start : start + 20]]
+        if not all(re.fullmatch("[a-f0-9]{32}", tid) for tid in ids):
+            raise SystemExit("Invalid trace ID.")
+        data = fetch(
+            ["explore"],
+            "--dataset",
+            "spans",
+            "-F",
+            "gen_ai.conversation.id",
+            "-F",
+            "span.op",
+            "-F",
+            "count()",
+            "-F",
+            "sum(gen_ai.usage.input_tokens)",
+            "-F",
+            "sum(gen_ai.usage.output_tokens)",
+            "--limit",
+            "100",
+            "-q",
+            f"{filter_expr} trace:[{','.join(ids)}]",
+        )
+        for item in data:
+            key = item["gen_ai.conversation.id"], item["span.op"]
+            if key in spans:
+                raise SystemExit("Duplicate group returned by Explore. Cannot certify counts.")
+            spans[key] = item
+    return spans
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("project", help="Explicit org/project")
@@ -86,28 +122,7 @@ def main():
             filter_expr,
         )
     }
-    spans = {
-        (item["gen_ai.conversation.id"], item["span.op"]): item
-        for item in fetch(
-            ["explore"],
-            "--dataset",
-            "spans",
-            "-F",
-            "gen_ai.conversation.id",
-            "-F",
-            "span.op",
-            "-F",
-            "count()",
-            "-F",
-            "sum(gen_ai.usage.input_tokens)",
-            "-F",
-            "sum(gen_ai.usage.output_tokens)",
-            "--limit",
-            "500",
-            "-q",
-            filter_expr,
-        )
-    }
+    spans = span_counts(rows, fetch, filter_expr)
     matches = [compare(row, traces, convos, spans) for row in rows]
     print(" | ".join(f"{key} {sum(m[key] for m in matches)}/{n}" for key in matches[0]))
     if not all(all(m.values()) for m in matches):
